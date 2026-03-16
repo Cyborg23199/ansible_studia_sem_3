@@ -1,0 +1,21 @@
+---
+- name: Playbook 3 - Backup AdGuard Home
+  hosts: agh
+  become: yes
+  tasks:
+    - block:
+        - name: Kopiowanie pliku konfiguracyjnego
+          fetch:
+            src: "/adguardhome/AdGuardHome/AdGuardHome.yaml"
+            dest: "/home/BartoszOrlef/ansible/backups/"
+            flat: yes
+      
+      rescue:
+        - name: Powiadomienie Discord o bledzie backupu
+          uri:
+            url: "https://discord.com/api/webhooks/1459629005383663616/7eM56XRnlhwt_dA7Ql4Hp5BbbPv2VtbY5u_0RHxO0Liaq0LDEfpJpQP0puPFXxXvC_WE"
+            method: POST
+            body_format: json
+            body:
+              content: "Kopia zapasowa AdGuard Home nie powiodła się!"
+          ignore_errors: yes

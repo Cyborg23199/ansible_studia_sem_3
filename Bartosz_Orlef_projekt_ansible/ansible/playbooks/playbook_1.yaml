@@ -1,0 +1,85 @@
+---
+- name: Playbook 1 - Instalacja AdGuard Home (Wersja Poprawiona)
+  hosts: agh
+  become: yes
+  vars:
+    disks:
+      - /dev/sdb
+      - /dev/sdc
+    mount_path: "/adguardhome"
+    adguard_url: "https://static.adguard.com/adguardhome/release/AdGuardHome_linux_amd64.tar.gz"
+
+  tasks:
+    # 1: LVM RAID1
+    - name: Instalacja lvm2
+      apt:
+        name: lvm2
+        state: present
+
+    - name: Tworzenie VG adg_vg
+      lvg:
+        vg: adg_vg
+        pvs: "{{ disks }}"
+
+    - name: Tworzenie LV adg_lv (RAID1)
+      lvol:
+        vg: adg_vg
+        lv: adg_lv
+        opts: "--type raid1"
+        state: present
+        force: no
+
+    - name: Formatowanie ext4
+      filesystem:
+        fstype: ext4
+        dev: /dev/adg_vg/adg_lv
+
+    - name: Montowanie dysku w {{ mount_path }}
+      mount:
+        path: "{{ mount_path }}"
+        src: /dev/adg_vg/adg_lv
+        fstype: ext4
+        state: mounted
+
+    # 2: INSTALACJA ADGUARD
+
+    - name: Pobieranie archiwum AdGuard Home
+      get_url:
+        url: "{{ adguard_url }}"
+        dest: "/tmp/AdGuardHome.tar.gz"
+
+    - name: Rozpakowanie archiwum do {{ mount_path }}
+      unarchive:
+        src: "/tmp/AdGuardHome.tar.gz"
+        dest: "{{ mount_path }}"
+        remote_src: yes
+
+    - name: Instalacja AdGuard Home jako usługa systemowa
+      command:
+        cmd: "./AdGuardHome -s install"
+        chdir: "{{ mount_path }}/AdGuardHome"
+      args:
+        creates: /etc/systemd/system/AdGuardHome.service
+      register: install_result
+
+      failed_when: 
+        - install_result.rc != 0 
+        - "'already exists' not in install_result.stderr"
+
+    # 3: FIREWALL (UFW)
+    - name: Instalacja i konfiguracja UFW
+      apt:
+        name: ufw
+        state: present
+
+    - name: Reguły zapory
+      ufw:
+        rule: allow
+        port: "{{ item }}"
+      loop: ['22', '53', '3000', '80', '443']
+
+    - name: Włączenie UFW i Autostartu
+      ufw:
+        state: enabled
+        policy: deny
+        direction: incoming

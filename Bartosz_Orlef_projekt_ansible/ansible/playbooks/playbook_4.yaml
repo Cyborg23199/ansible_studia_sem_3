@@ -1,0 +1,85 @@
+---
+- name: Playbook 4 - Konfiguracja funkcji przechowywania danych
+  hosts: winsrv
+  tasks:
+    # 1. Pula Dyskowa i Tiering
+    - name: Utworzenie puli i dysku z Tieringiem
+      win_shell: |
+
+        if (-not (Get-StoragePool -FriendlyName "DataPool" -ErrorAction SilentlyContinue)) {
+            $disks = Get-PhysicalDisk -CanPool $True
+            New-StoragePool -FriendlyName "DataPool" -StorageSubsystemFriendlyName "Windows Storage*" -PhysicalDisks $disks
+        }
+
+        Get-PhysicalDisk | Where-Object DeviceId -eq 3 | Set-PhysicalDisk -MediaType SSD
+        Get-PhysicalDisk | Where-Object DeviceId -eq 4 | Set-PhysicalDisk -MediaType SSD
+        Get-PhysicalDisk | Where-Object DeviceId -eq 1 | Set-PhysicalDisk -MediaType HDD
+        Get-PhysicalDisk | Where-Object DeviceId -eq 2 | Set-PhysicalDisk -MediaType HDD
+
+        if (-not (Get-StorageTier -FriendlyName "SSD_Tier" -ErrorAction SilentlyContinue)) {
+            New-StorageTier -StoragePoolFriendlyName "DataPool" -FriendlyName "SSD_Tier" -MediaType SSD
+            New-StorageTier -StoragePoolFriendlyName "DataPool" -FriendlyName "HDD_Tier" -MediaType HDD
+        }
+
+        if (-not (Get-VirtualDisk -FriendlyName "MirrorDisk" -ErrorAction SilentlyContinue)) {
+            $ssd_tier = Get-StorageTier -FriendlyName "SSD_Tier"
+            $hdd_tier = Get-StorageTier -FriendlyName "HDD_Tier"
+            
+            New-VirtualDisk -StoragePoolFriendlyName "DataPool" `
+                            -FriendlyName "MirrorDisk" `
+                            -StorageTiers $ssd_tier, $hdd_tier `
+                            -StorageTierSizes 15GB, 15GB `
+                            -ResiliencySettingName Mirror `
+                            -WriteCacheSize 1GB
+        }
+
+        $disk = Get-VirtualDisk -FriendlyName "MirrorDisk" | Get-Disk
+        if ($disk.PartitionStyle -eq 'Raw') {
+            $disk | Initialize-Disk -PartitionStyle GPT -PassThru | New-Partition -DriveLetter F -UseMaximumSize
+            Format-Volume -DriveLetter F -FileSystem ReFS -NewFileSystemLabel "Projekty" -Confirm:$false
+        }
+      register: storage_result
+      changed_when: "'New-StoragePool' in storage_result.stdout or 'New-VirtualDisk' in storage_result.stdout"
+    
+    - name: Zarządzanie grupą i użytkownikami
+      win_group:
+        name: Kierownicy_Orlef
+        state: present
+      
+    - name: Dodaj uzytkownikow
+      win_user:
+        name: "{{ item }}"
+        password: "Zaq12wsx"
+        groups: ["Kierownicy_Orlef"]
+        state: present
+      loop:
+        - "Marek_Romanek"
+        - "Jacek_Gula"
+
+    # Udział sieciowy
+    - name: Tworzenie katalogu i udzialu
+      win_file:
+        path: 'F:\Projekty'
+        state: directory
+
+    - name: Udostepnienie folderu
+      win_share:
+        name: "Projekty_Orlef"
+        path: 'F:\Projekty'
+        full: "Kierownicy_Orlef"
+
+    # 4. Instalacja aplikacji
+    - name: Instalacja aplikacji
+      win_shell: "winget install {{ item }} --accept-source-agreements --accept-package-agreements"
+      loop: ['7zip.7zip', 'ISC.BIND', 'Mozilla.Firefox']
+      register: winget_out
+      changed_when: "'Successfully installed' in winget_out.stdout"
+      failed_when: false
+
+    # 5. Rejestr - Blokada usuwania drukarek
+    - name: Rejestr dla nie-administratorow
+      win_regedit:
+        path: "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"
+        name: NoDeletePrinter
+        data: 1
+        type: dword

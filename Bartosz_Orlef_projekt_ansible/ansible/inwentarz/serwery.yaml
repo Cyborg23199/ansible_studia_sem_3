@@ -1,0 +1,23 @@
+servers:
+  children:
+    serwery:
+      hosts:
+        agh:
+          ansible_host: 192.168.85.13
+          ansible_connection: ssh
+          ansible_become_password: Zaq12wsx
+        winsrv: 
+          ansible_host: 192.168.85.10
+          ansible_connection: ssh
+          ansible_shell_type: powershell
+          ansible_become_password: Zaq12wsx
+
+local:
+  vars:
+    ansible_port: 267
+  children:
+    moj_pc:
+      hosts:
+        ansible1:
+          ansible_host: localhost
+          ansible_connection: local
